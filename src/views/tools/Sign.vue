@@ -234,7 +234,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
-import { PDFDocument } from 'pdf-lib'
+import { PDFDocument, rgb, StandardFonts } from 'pdf-lib'
 import { saveAs } from 'file-saver'
 import FileUploader from '@/components/common/FileUploader.vue'
 import ProcessingIndicator from '@/components/common/ProcessingIndicator.vue'
@@ -440,29 +440,61 @@ async function addSignaturesToPDF() {
     const firstPage = pages[0]
     const { width, height } = firstPage.getSize()
     
+    const helveticaFont = await pdfDoc.embedFont(StandardFonts.Helvetica)
+    
     progress.value = 30
 
     for (let i = 0; i < signatures.value.length; i++) {
       const sig = signatures.value[i]
+      const yOffset = 50 + (i * 60)
       
       if (sig.type === 'draw' || sig.type === 'image') {
         try {
           const imageData = sig.data
-          const imageBytes = imageData.split(',')[1]
-          const image = await pdfDoc.embedPng(Buffer.from(imageBytes, 'base64'))
+          const base64Data = imageData.split(',')[1]
           
-          const imgWidth = image.width * 0.5
-          const imgHeight = image.height * 0.5
+          const binaryString = atob(base64Data)
+          const bytes = new Uint8Array(binaryString.length)
+          for (let j = 0; j < binaryString.length; j++) {
+            bytes[j] = binaryString.charCodeAt(j)
+          }
+          
+          const image = await pdfDoc.embedPng(bytes)
+          
+          const imgWidth = Math.min(image.width * 0.5, 200)
+          const imgHeight = Math.min(image.height * 0.5, 100)
           
           firstPage.drawImage(image, {
-            x: 50 + (i * 10),
-            y: 50 + (i * 10),
-            width: Math.min(imgWidth, 200),
-            height: Math.min(imgHeight, 100)
+            x: 50,
+            y: height - yOffset - imgHeight,
+            width: imgWidth,
+            height: imgHeight
           })
         } catch (e) {
           console.log('跳过图片签名处理:', e)
+          firstPage.drawText(`[签名: ${sig.content}]`, {
+            x: 50,
+            y: height - yOffset - 20,
+            size: 14,
+            font: helveticaFont,
+            color: rgb(0, 0, 0)
+          })
         }
+      } else if (sig.type === 'text') {
+        const fontSize = sig.data?.fontSize || 24
+        const colorHex = sig.data?.color || '#000000'
+        
+        const r = parseInt(colorHex.slice(1, 3), 16) / 255
+        const g = parseInt(colorHex.slice(3, 5), 16) / 255
+        const b = parseInt(colorHex.slice(5, 7), 16) / 255
+        
+        firstPage.drawText(sig.content, {
+          x: 50,
+          y: height - yOffset - fontSize,
+          size: fontSize,
+          font: helveticaFont,
+          color: rgb(r, g, b)
+        })
       }
       
       progress.value = 30 + Math.round((i + 1) / signatures.value.length * 50)

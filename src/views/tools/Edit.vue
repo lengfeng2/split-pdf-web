@@ -186,7 +186,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { PDFDocument } from 'pdf-lib'
+import { PDFDocument, degrees } from 'pdf-lib'
 import { saveAs } from 'file-saver'
 import FileUploader from '@/components/common/FileUploader.vue'
 import ProcessingIndicator from '@/components/common/ProcessingIndicator.vue'
@@ -263,7 +263,7 @@ function deselectAll() {
   selectedPages.value = []
 }
 
-function rotatePage(index: number, degrees: number) {
+function rotatePage(index: number, angleDegrees: number) {
   if (!pdfDoc) return
   
   pages.value[index].rotating = true
@@ -271,8 +271,8 @@ function rotatePage(index: number, degrees: number) {
   setTimeout(() => {
     const page = pdfDoc!.getPage(index)
     const currentRotation = page.getRotation().angle
-    const newRotation = (currentRotation + degrees + 360) % 360
-    page.setRotation(newRotation)
+    const newRotation = (currentRotation + angleDegrees + 360) % 360
+    page.setRotation(degrees(newRotation))
     
     pages.value[index].rotation = newRotation
     pages.value[index].rotating = false
@@ -365,7 +365,7 @@ async function saveChanges() {
         const [copiedPage] = await newPdf.copyPages(pdfDoc, [originalPageIndex])
         
         if (pageInfo.rotation !== 0) {
-          copiedPage.setRotation(pageInfo.rotation)
+          copiedPage.setRotation(degrees(pageInfo.rotation))
         }
         
         newPdf.addPage(copiedPage)

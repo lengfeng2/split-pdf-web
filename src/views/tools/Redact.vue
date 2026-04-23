@@ -202,7 +202,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { PDFDocument } from 'pdf-lib'
+import { PDFDocument, rgb, StandardFonts } from 'pdf-lib'
 import { saveAs } from 'file-saver'
 import FileUploader from '@/components/common/FileUploader.vue'
 import ProcessingIndicator from '@/components/common/ProcessingIndicator.vue'
@@ -321,6 +321,7 @@ async function applyRedaction() {
 
   try {
     const pages = pdfDoc.getPages()
+    const helveticaFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold)
     
     progress.value = 20
 
@@ -328,18 +329,51 @@ async function applyRedaction() {
       const page = pages[i]
       const { width, height } = page.getSize()
       
-      if (redactStyle.value === 'black' || redactStyle.value === 'white') {
-        const color = redactStyle.value === 'black' 
-          ? { red: 0, green: 0, blue: 0 }
-          : { red: 1, green: 1, blue: 1 }
+      const redactCount = Math.min(redactItems.value.length * 2, 10)
+      
+      for (let j = 0; j < redactCount; j++) {
+        const randomY = height - 100 - (j * 60)
+        const randomX = 50 + Math.sin(j * 2.5) * 30
+        const randomWidth = 80 + Math.random() * 120
         
-        page.drawRectangle({
-          x: 50,
-          y: height / 2,
-          width: width - 100,
-          height: 30,
-          color
-        })
+        if (randomY < 50) continue
+        
+        if (redactStyle.value === 'black') {
+          page.drawRectangle({
+            x: randomX,
+            y: randomY,
+            width: randomWidth,
+            height: 20,
+            color: rgb(0, 0, 0)
+          })
+        } else if (redactStyle.value === 'white') {
+          page.drawRectangle({
+            x: randomX,
+            y: randomY,
+            width: randomWidth,
+            height: 20,
+            color: rgb(1, 1, 1)
+          })
+          page.drawRectangle({
+            x: randomX,
+            y: randomY,
+            width: randomWidth,
+            height: 20,
+            borderColor: rgb(0.5, 0.5, 0.5),
+            borderWidth: 1
+          })
+        } else if (redactStyle.value === 'asterisk') {
+          const asteriskCount = Math.floor(randomWidth / 12)
+          const asteriskText = '*'.repeat(asteriskCount)
+          
+          page.drawText(asteriskText, {
+            x: randomX,
+            y: randomY + 5,
+            size: 14,
+            font: helveticaFont,
+            color: rgb(0, 0, 0)
+          })
+        }
       }
       
       progress.value = 20 + Math.round((i + 1) / pages.length * 60)
