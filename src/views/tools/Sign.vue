@@ -58,6 +58,33 @@
               </div>
             </div>
 
+            <div class="tool-panel position-panel">
+              <h4>签名位置</h4>
+              <div class="position-inputs">
+                <div class="input-group">
+                  <label>X 坐标:</label>
+                  <input 
+                    v-model.number="signatureX"
+                    type="number"
+                    min="0"
+                    class="position-input"
+                  />
+                  <span class="unit">px</span>
+                </div>
+                <div class="input-group">
+                  <label>Y 坐标:</label>
+                  <input 
+                    v-model.number="signatureY"
+                    type="number"
+                    min="0"
+                    class="position-input"
+                  />
+                  <span class="unit">px</span>
+                </div>
+              </div>
+              <p class="hint">提示：PDF坐标系原点在左下角，Y值越大越靠上</p>
+            </div>
+
             <div class="tool-panel draw-panel" v-if="signatureType === 'draw'">
               <h4>绘制签名</h4>
               <div class="canvas-container">
@@ -172,9 +199,16 @@
               <div class="sig-info">
                 <span class="sig-type">{{ sig.type === 'draw' ? '✍️ 手写' : sig.type === 'text' ? '📝 文本' : '🖼️ 图片' }}</span>
                 <span class="sig-preview" v-if="sig.type === 'text'">{{ sig.content }}</span>
+                <span class="sig-position">位置: ({{ sig.x }}, {{ sig.y }})</span>
               </div>
               <div class="sig-actions">
-                <button class="btn btn-secondary btn-sm" @click="removeSignature(index)">
+                <button class="btn btn-secondary btn-sm" @click="moveSigUp(index)" v-if="index > 0">
+                  ↑
+                </button>
+                <button class="btn btn-secondary btn-sm" @click="moveSigDown(index)" v-if="index < signatures.length - 1">
+                  ↓
+                </button>
+                <button class="btn btn-danger btn-sm" @click="removeSignature(index)">
                   删除
                 </button>
               </div>
@@ -233,8 +267,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
-import { PDFDocument, rgb, StandardFonts } from 'pdf-lib'
+import { ref, onMounted, watch } from 'vue'
+import { PDFDocument, rgb } from 'pdf-lib'
 import { saveAs } from 'file-saver'
 import FileUploader from '@/components/common/FileUploader.vue'
 import ProcessingIndicator from '@/components/common/ProcessingIndicator.vue'
@@ -252,6 +286,10 @@ interface Signature {
   type: 'draw' | 'text' | 'image'
   content: string
   data?: any
+  x: number
+  y: number
+  fontSize?: number
+  color?: string
 }
 
 const selectedFile = ref<SelectedFile | null>(null)
@@ -276,10 +314,19 @@ const textColor = ref('#000000')
 
 const signatureImage = ref<string | null>(null)
 
+const signatureX = ref(50)
+const signatureY = ref(100)
+
 let pdfDoc: PDFDocument | null = null
 
 onMounted(() => {
   pdfStore.loadHistoryFromStorage()
+})
+
+watch(signatureType, () => {
+  if (signatureType.value === 'draw') {
+    clearCanvas()
+  }
 })
 
 async function handleFileSelected(files: File[]) {
@@ -373,21 +420,39 @@ function clearCanvas() {
 
 function saveSignature() {
   if (!canvasRef.value) return
-  const dataUrl = canvasRef.value.toDataURL('image/png')
+  
+  const tempCanvas = document.createElement('canvas')
+  tempCanvas.width = canvasRef.value.width
+  tempCanvas.height = canvasRef.value.height
+  const tempCtx = tempCanvas.getContext('2d')
+  
+  if (!tempCtx) return
+  
+  tempCtx.fillStyle = 'rgba(255, 255, 255, 0)'
+  tempCtx.fillRect(0, 0, tempCanvas.width, tempCanvas.height)
+  tempCtx.drawImage(canvasRef.value, 0, 0)
+  
+  const dataUrl = tempCanvas.toDataURL('image/png')
   signatures.value.push({
     type: 'draw',
     content: '手写签名',
-    data: dataUrl
+    data: dataUrl,
+    x: signatureX.value,
+    y: signatureY.value
   })
   clearCanvas()
 }
 
 function addTextSignature() {
   if (!signatureText.value.trim()) return
+  
   signatures.value.push({
     type: 'text',
     content: signatureText.value,
-    data: { fontSize: fontSize.value, color: textColor.value }
+    x: signatureX.value,
+    y: signatureY.value,
+    fontSize: fontSize.value,
+    color: textColor.value
   })
   signatureText.value = ''
 }
@@ -417,16 +482,62 @@ function clearImage() {
 
 function addImageSignature() {
   if (!signatureImage.value) return
+  
   signatures.value.push({
     type: 'image',
     content: '图片签名',
-    data: signatureImage.value
+    data: signatureImage.value,
+    x: signatureX.value,
+    y: signatureY.value
   })
   clearImage()
 }
 
 function removeSignature(index: number) {
   signatures.value.splice(index, 1)
+}
+
+function moveSigUp(index: number) {
+  if (index === 0) return
+  const temp = signatures.value[index]
+  signatures.value[index] = signatures.value[index - 1]
+  signatures.value[index - 1] = temp
+}
+
+function moveSigDown(index: number) {
+  if (index === signatures.value.length - 1) return
+  const temp = signatures.value[index]
+  signatures.value[index] = signatures.value[index + 1]
+  signatures.value[index + 1] = temp
+}
+
+function createTextImage(text: string, size: number, color: string): string {
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')
+  
+  if (!ctx) return ''
+  
+  canvas.width = text.length * size * 1.5 + 40
+  canvas.height = size + 20
+  
+  ctx.fillStyle = 'rgba(255, 255, 255, 0)'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  
+  ctx.font = `${size}px Arial, sans-serif`
+  ctx.fillStyle = color
+  ctx.textBaseline = 'middle'
+  ctx.fillText(text, 20, canvas.height / 2)
+  
+  return canvas.toDataURL('image/png')
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const binaryString = atob(base64)
+  const bytes = new Uint8Array(binaryString.length)
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i)
+  }
+  return bytes
 }
 
 async function addSignaturesToPDF() {
@@ -440,64 +551,53 @@ async function addSignaturesToPDF() {
     const firstPage = pages[0]
     const { width, height } = firstPage.getSize()
     
-    const helveticaFont = await pdfDoc.embedFont(StandardFonts.Helvetica)
-    
-    progress.value = 30
+    progress.value = 20
 
     for (let i = 0; i < signatures.value.length; i++) {
       const sig = signatures.value[i]
-      const yOffset = 50 + (i * 60)
+      
+      let imageData: string | null = null
       
       if (sig.type === 'draw' || sig.type === 'image') {
+        imageData = sig.data
+      } else if (sig.type === 'text') {
+        imageData = createTextImage(
+          sig.content,
+          sig.fontSize || 24,
+          sig.color || '#000000'
+        )
+      }
+      
+      if (imageData) {
         try {
-          const imageData = sig.data
           const base64Data = imageData.split(',')[1]
+          const bytes = base64ToUint8Array(base64Data)
           
-          const binaryString = atob(base64Data)
-          const bytes = new Uint8Array(binaryString.length)
-          for (let j = 0; j < binaryString.length; j++) {
-            bytes[j] = binaryString.charCodeAt(j)
+          let image
+          try {
+            image = await pdfDoc.embedPng(bytes)
+          } catch {
+            image = await pdfDoc.embedJpg(bytes)
           }
           
-          const image = await pdfDoc.embedPng(bytes)
+          const imgWidth = Math.min(image.width * 0.8, 200)
+          const imgHeight = Math.min(image.height * 0.8, 100)
           
-          const imgWidth = Math.min(image.width * 0.5, 200)
-          const imgHeight = Math.min(image.height * 0.5, 100)
+          const actualX = Math.min(sig.x, width - imgWidth)
+          const actualY = Math.min(sig.y, height - imgHeight)
           
           firstPage.drawImage(image, {
-            x: 50,
-            y: height - yOffset - imgHeight,
+            x: actualX,
+            y: actualY,
             width: imgWidth,
             height: imgHeight
           })
         } catch (e) {
-          console.log('跳过图片签名处理:', e)
-          firstPage.drawText(`[签名: ${sig.content}]`, {
-            x: 50,
-            y: height - yOffset - 20,
-            size: 14,
-            font: helveticaFont,
-            color: rgb(0, 0, 0)
-          })
+          console.log('签名处理错误:', e)
         }
-      } else if (sig.type === 'text') {
-        const fontSize = sig.data?.fontSize || 24
-        const colorHex = sig.data?.color || '#000000'
-        
-        const r = parseInt(colorHex.slice(1, 3), 16) / 255
-        const g = parseInt(colorHex.slice(3, 5), 16) / 255
-        const b = parseInt(colorHex.slice(5, 7), 16) / 255
-        
-        firstPage.drawText(sig.content, {
-          x: 50,
-          y: height - yOffset - fontSize,
-          size: fontSize,
-          font: helveticaFont,
-          color: rgb(r, g, b)
-        })
       }
       
-      progress.value = 30 + Math.round((i + 1) / signatures.value.length * 50)
+      progress.value = 20 + Math.round((i + 1) / signatures.value.length * 60)
     }
 
     const pdfBytes = await pdfDoc.save()
@@ -545,6 +645,8 @@ function reset() {
   progress.value = 0
   signatureText.value = ''
   signatureImage.value = null
+  signatureX.value = 50
+  signatureY.value = 100
   pdfDoc = null
   clearCanvas()
 }
@@ -675,6 +777,42 @@ function formatFileSize(bytes: number): string {
   background: var(--primary-light-color);
   color: var(--primary-color);
   font-weight: 500;
+}
+
+.position-panel .position-inputs {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.position-panel .input-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.position-panel .input-group label {
+  font-size: 13px;
+  color: var(--text-secondary-color);
+}
+
+.position-input {
+  width: 80px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.unit {
+  font-size: 12px;
+  color: var(--text-placeholder-color);
+}
+
+.position-panel .hint {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--text-placeholder-color);
 }
 
 .canvas-container {
@@ -832,7 +970,8 @@ function formatFileSize(bytes: number): string {
 .sig-info {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 16px;
+  flex-wrap: wrap;
 }
 
 .sig-type {
@@ -844,6 +983,19 @@ function formatFileSize(bytes: number): string {
   font-size: 14px;
   font-weight: 500;
   color: var(--text-color);
+}
+
+.sig-position {
+  font-size: 12px;
+  color: var(--primary-color);
+  background: var(--primary-light-color);
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.sig-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .action-section {
@@ -946,6 +1098,30 @@ function formatFileSize(bytes: number): string {
   
   .signature-canvas {
     max-width: 100%;
+  }
+  
+  .position-panel .position-inputs {
+    flex-direction: column;
+    gap: 12px;
+  }
+  
+  .signature-item {
+    flex-direction: column;
+    gap: 12px;
+    align-items: flex-start;
+  }
+  
+  .sig-info {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  
+  .sig-actions {
+    width: 100%;
+  }
+  
+  .sig-actions .btn {
+    flex: 1;
   }
   
   .result-actions {

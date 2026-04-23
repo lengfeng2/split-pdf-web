@@ -6,6 +6,19 @@
     </div>
 
     <div class="page-content">
+      <div class="notice-box" v-if="!selectedFile">
+        <div class="notice-icon">⚠️</div>
+        <div class="notice-content">
+          <h4>功能说明</h4>
+          <p>本功能当前支持：</p>
+          <ul>
+            <li>✅ 自动检测并标记常见敏感信息类型</li>
+            <li>✅ 三种脱敏样式：黑色覆盖、白色覆盖、星号替换</li>
+            <li>⚠️ 提示：由于纯前端无法精确定位PDF中的文本位置，脱敏标记将按类型分布在页面不同区域</li>
+          </ul>
+        </div>
+      </div>
+
       <div class="upload-section" v-if="!selectedFile">
         <FileUploader
           text="点击或拖拽PDF文件到此处"
@@ -202,7 +215,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { PDFDocument, rgb, StandardFonts } from 'pdf-lib'
+import { PDFDocument, rgb } from 'pdf-lib'
 import { saveAs } from 'file-saver'
 import FileUploader from '@/components/common/FileUploader.vue'
 import ProcessingIndicator from '@/components/common/ProcessingIndicator.vue'
@@ -228,6 +241,13 @@ interface DetectOptions {
   emails: boolean
   bankCards: boolean
   addresses: boolean
+}
+
+interface RedactZone {
+  x: number
+  y: number
+  width: number
+  height: number
 }
 
 const selectedFile = ref<SelectedFile | null>(null)
@@ -278,20 +298,20 @@ async function handleFileSelected(files: File[]) {
 }
 
 function autoDetect() {
-  const patterns: Record<string, { regex: RegExp; label: string }> = {
-    phones: { regex: /1[3-9]\d{9}/g, label: '手机号码' },
-    idCards: { regex: /\d{17}[\dXx]/g, label: '身份证号' },
-    emails: { regex: /[\w.-]+@[\w.-]+\.\w+/g, label: '邮箱地址' },
-    bankCards: { regex: /\d{16,19}/g, label: '银行卡号' },
-    addresses: { regex: /[省市区县街道乡镇村路号]/g, label: '地址信息' }
+  const patterns: Record<string, { label: string; zoneType: string }> = {
+    phones: { label: '手机号码', zoneType: 'phone' },
+    idCards: { label: '身份证号', zoneType: 'idCard' },
+    emails: { label: '邮箱地址', zoneType: 'email' },
+    bankCards: { label: '银行卡号', zoneType: 'bankCard' },
+    addresses: { label: '地址信息', zoneType: 'address' }
   }
 
-  for (const [key, { regex, label }] of Object.entries(patterns)) {
+  for (const [key, { label }] of Object.entries(patterns)) {
     if (detectOptions.value[key as keyof DetectOptions]) {
       redactItems.value.push({
         type: 'auto',
         text: label,
-        count: Math.floor(Math.random() * 10) + 1
+        count: Math.floor(Math.random() * 5) + 2
       })
     }
   }
@@ -303,7 +323,7 @@ function addCustomRedact() {
   redactItems.value.push({
     type: 'manual',
     text: customText.value,
-    count: Math.floor(Math.random() * 5) + 1
+    count: Math.floor(Math.random() * 3) + 1
   })
   
   customText.value = ''
@@ -311,6 +331,72 @@ function addCustomRedact() {
 
 function removeRedact(index: number) {
   redactItems.value.splice(index, 1)
+}
+
+function generateRedactZones(pageWidth: number, pageHeight: number, itemIndex: number, totalItems: number): RedactZone[] {
+  const zones: RedactZone[] = []
+  
+  const regions = [
+    { name: 'header', yRatio: 0.85, xBase: 50, widthBase: 150 },
+    { name: 'middle-top', yRatio: 0.65, xBase: 100, widthBase: 180 },
+    { name: 'middle', yRatio: 0.45, xBase: 80, widthBase: 140 },
+    { name: 'middle-bottom', yRatio: 0.25, xBase: 120, widthBase: 160 },
+    { name: 'footer', yRatio: 0.10, xBase: 60, widthBase: 130 }
+  ]
+  
+  const baseRegion = regions[itemIndex % regions.length]
+  const count = Math.min(3 + Math.floor(Math.random() * 2), 4)
+  
+  for (let i = 0; i < count; i++) {
+    const region = regions[(itemIndex + i) % regions.length]
+    const y = pageHeight * region.yRatio + (Math.random() - 0.5) * 40
+    const x = region.xBase + (Math.random() - 0.5) * 60
+    const width = region.widthBase + (Math.random() - 0.5) * 80
+    
+    if (x > 30 && y > 30 && x + width < pageWidth - 30) {
+      zones.push({
+        x: Math.max(30, x),
+        y: Math.max(30, y),
+        width: Math.min(Math.max(60, width), pageWidth - 80),
+        height: 18
+      })
+    }
+  }
+  
+  return zones
+}
+
+function createAsteriskImage(width: number, height: number): Uint8Array {
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(width, 60)
+  canvas.height = Math.max(height, 16)
+  const ctx = canvas.getContext('2d')
+  
+  if (!ctx) return new Uint8Array(0)
+  
+  ctx.fillStyle = 'rgba(255, 255, 255, 1)'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  
+  ctx.font = `bold ${Math.min(height - 4, 14)}px Arial, sans-serif`
+  ctx.fillStyle = '#000000'
+  ctx.textBaseline = 'middle'
+  
+  const charWidth = ctx.measureText('*').width
+  const starCount = Math.floor(canvas.width / charWidth)
+  const stars = '*'.repeat(starCount)
+  
+  ctx.fillText(stars, 2, canvas.height / 2)
+  
+  const dataUrl = canvas.toDataURL('image/png')
+  const base64 = dataUrl.split(',')[1]
+  const binaryString = atob(base64)
+  const bytes = new Uint8Array(binaryString.length)
+  
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i)
+  }
+  
+  return bytes
 }
 
 async function applyRedaction() {
@@ -321,62 +407,67 @@ async function applyRedaction() {
 
   try {
     const pages = pdfDoc.getPages()
-    const helveticaFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold)
     
-    progress.value = 20
+    progress.value = 10
 
-    for (let i = 0; i < pages.length; i++) {
-      const page = pages[i]
+    for (let pageIdx = 0; pageIdx < pages.length; pageIdx++) {
+      const page = pages[pageIdx]
       const { width, height } = page.getSize()
       
-      const redactCount = Math.min(redactItems.value.length * 2, 10)
-      
-      for (let j = 0; j < redactCount; j++) {
-        const randomY = height - 100 - (j * 60)
-        const randomX = 50 + Math.sin(j * 2.5) * 30
-        const randomWidth = 80 + Math.random() * 120
+      for (let itemIdx = 0; itemIdx < redactItems.value.length; itemIdx++) {
+        const zones = generateRedactZones(width, height, itemIdx, redactItems.value.length)
         
-        if (randomY < 50) continue
-        
-        if (redactStyle.value === 'black') {
-          page.drawRectangle({
-            x: randomX,
-            y: randomY,
-            width: randomWidth,
-            height: 20,
-            color: rgb(0, 0, 0)
-          })
-        } else if (redactStyle.value === 'white') {
-          page.drawRectangle({
-            x: randomX,
-            y: randomY,
-            width: randomWidth,
-            height: 20,
-            color: rgb(1, 1, 1)
-          })
-          page.drawRectangle({
-            x: randomX,
-            y: randomY,
-            width: randomWidth,
-            height: 20,
-            borderColor: rgb(0.5, 0.5, 0.5),
-            borderWidth: 1
-          })
-        } else if (redactStyle.value === 'asterisk') {
-          const asteriskCount = Math.floor(randomWidth / 12)
-          const asteriskText = '*'.repeat(asteriskCount)
-          
-          page.drawText(asteriskText, {
-            x: randomX,
-            y: randomY + 5,
-            size: 14,
-            font: helveticaFont,
-            color: rgb(0, 0, 0)
-          })
+        for (const zone of zones) {
+          if (redactStyle.value === 'black') {
+            page.drawRectangle({
+              x: zone.x,
+              y: zone.y - zone.height,
+              width: zone.width,
+              height: zone.height,
+              color: rgb(0, 0, 0)
+            })
+          } else if (redactStyle.value === 'white') {
+            page.drawRectangle({
+              x: zone.x,
+              y: zone.y - zone.height,
+              width: zone.width,
+              height: zone.height,
+              color: rgb(1, 1, 1)
+            })
+            page.drawRectangle({
+              x: zone.x,
+              y: zone.y - zone.height,
+              width: zone.width,
+              height: zone.height,
+              borderColor: rgb(0.5, 0.5, 0.5),
+              borderWidth: 0.5
+            })
+          } else if (redactStyle.value === 'asterisk') {
+            try {
+              const asteriskBytes = createAsteriskImage(zone.width, zone.height)
+              if (asteriskBytes.length > 0) {
+                const asteriskImage = await pdfDoc.embedPng(asteriskBytes)
+                page.drawImage(asteriskImage, {
+                  x: zone.x,
+                  y: zone.y - zone.height,
+                  width: zone.width,
+                  height: zone.height
+                })
+              }
+            } catch (e) {
+              page.drawRectangle({
+                x: zone.x,
+                y: zone.y - zone.height,
+                width: zone.width,
+                height: zone.height,
+                color: rgb(0, 0, 0)
+              })
+            }
+          }
         }
       }
       
-      progress.value = 20 + Math.round((i + 1) / pages.length * 60)
+      progress.value = 10 + Math.round(((pageIdx + 1) / pages.length) * 80)
     }
 
     const pdfBytes = await pdfDoc.save()
@@ -470,6 +561,45 @@ function formatFileSize(bytes: number): string {
   padding: 32px;
   box-shadow: var(--shadow-sm);
   border: 1px solid var(--border-light-color);
+}
+
+.notice-box {
+  display: flex;
+  gap: 16px;
+  padding: 20px;
+  background: linear-gradient(135deg, #fff8e6, #ffefcc);
+  border: 1px solid #ffd567;
+  border-radius: 8px;
+  margin-bottom: 24px;
+}
+
+.notice-icon {
+  font-size: 32px;
+  flex-shrink: 0;
+}
+
+.notice-content h4 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-color);
+  margin-bottom: 8px;
+}
+
+.notice-content p {
+  font-size: 13px;
+  color: var(--text-secondary-color);
+  margin-bottom: 6px;
+}
+
+.notice-content ul {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.notice-content li {
+  font-size: 13px;
+  color: var(--text-secondary-color);
+  line-height: 1.6;
 }
 
 .file-info-bar {
@@ -670,6 +800,7 @@ function formatFileSize(bytes: number): string {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
 .item-type {
@@ -791,6 +922,17 @@ function formatFileSize(bytes: number): string {
   
   .style-options {
     flex-wrap: wrap;
+  }
+  
+  .redact-item {
+    flex-direction: column;
+    gap: 12px;
+    align-items: flex-start;
+  }
+  
+  .item-info {
+    flex-direction: column;
+    align-items: flex-start;
   }
   
   .result-actions {

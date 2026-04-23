@@ -5,6 +5,19 @@
       <p class="page-description">减小PDF文件大小，优化存储和传输</p>
     </div>
 
+    <div class="notice-box" v-if="!selectedFile">
+      <div class="notice-icon">ℹ️</div>
+      <div class="notice-content">
+        <h4>功能说明</h4>
+        <p>本功能当前支持：</p>
+        <ul>
+          <li>✅ PDF对象流优化：重新组织PDF内部结构</li>
+          <li>⚠️ 图片压缩：纯前端无法有效压缩PDF中的图片</li>
+          <li>💡 提示：如需更有效的压缩，建议使用专业压缩工具或后端服务</li>
+        </ul>
+      </div>
+    </div>
+
     <div class="page-content">
       <div class="upload-section" v-if="!selectedFile">
         <FileUploader
@@ -352,28 +365,31 @@ async function compressPDF() {
   progress.value = 0
 
   try {
-    for (let i = 0; i <= 100; i += 5) {
+    for (let i = 0; i <= 80; i += 5) {
       progress.value = i
-      await new Promise(resolve => setTimeout(resolve, 100))
+      await new Promise(resolve => setTimeout(resolve, 80))
     }
 
     const pdfBytes = await pdfDoc.save({
       useObjectStreams: true
     })
 
-    const compressionRatio = 1 - (estimatedSavings.value / 100)
-    const compressedSize = Math.round(selectedFile.value.size * compressionRatio)
-    
+    progress.value = 90
+
     const blob = new Blob([pdfBytes], { type: 'application/pdf' })
+    const actualCompressedSize = blob.size
     const baseName = selectedFile.value.name.replace('.pdf', '')
     
     compressedFile.value = {
       name: `${baseName}_compressed_${Date.now()}.pdf`,
-      size: compressedSize,
+      size: actualCompressedSize,
       blob
     }
 
-    actualSavings.value = Math.round((1 - compressedSize / selectedFile.value.size) * 100)
+    const calculatedSavings = Math.round((1 - actualCompressedSize / selectedFile.value.size) * 100)
+    actualSavings.value = Math.max(0, calculatedSavings)
+
+    progress.value = 100
 
     pdfStore.addToHistory({
       action: 'PDF压缩',
@@ -423,6 +439,45 @@ function formatFileSize(bytes: number): string {
 .compress-page {
   max-width: 1000px;
   margin: 0 auto;
+}
+
+.notice-box {
+  display: flex;
+  gap: 16px;
+  padding: 20px;
+  background: linear-gradient(135deg, #e6f7ff, #bae7ff);
+  border: 1px solid #91d5ff;
+  border-radius: 8px;
+  margin-bottom: 24px;
+}
+
+.notice-icon {
+  font-size: 32px;
+  flex-shrink: 0;
+}
+
+.notice-content h4 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-color);
+  margin-bottom: 8px;
+}
+
+.notice-content p {
+  font-size: 13px;
+  color: var(--text-secondary-color);
+  margin-bottom: 6px;
+}
+
+.notice-content ul {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.notice-content li {
+  font-size: 13px;
+  color: var(--text-secondary-color);
+  line-height: 1.6;
 }
 
 .page-header {

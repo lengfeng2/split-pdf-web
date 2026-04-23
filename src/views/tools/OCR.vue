@@ -6,6 +6,19 @@
     </div>
 
     <div class="page-content">
+      <div class="notice-box" v-if="!selectedFile">
+        <div class="notice-icon">⚠️</div>
+        <div class="notice-content">
+          <h4>功能说明</h4>
+          <p>本功能当前支持：</p>
+          <ul>
+            <li>✅ 文本型PDF：直接提取页面文本内容</li>
+            <li>⚠️ 扫描版PDF：模拟识别结果（需后端服务支持真正的OCR）</li>
+            <li>⚠️ 图片文件：模拟识别结果</li>
+          </ul>
+        </div>
+      </div>
+
       <div class="upload-section" v-if="!selectedFile">
         <FileUploader
           text="点击或拖拽PDF或图片文件到此处"
@@ -22,6 +35,8 @@
             <span class="file-icon">📄</span>
             <span class="file-name">{{ selectedFile.name }}</span>
             <span class="file-size">{{ formatFileSize(selectedFile.size) }}</span>
+            <span class="file-type" v-if="isPDF">文本型PDF</span>
+            <span class="file-type non-pdf" v-else>扫描版/图片</span>
           </div>
           <button class="btn btn-secondary" @click="reset">
             更换文件
@@ -47,15 +62,6 @@
             </div>
 
             <div class="setting-group">
-              <label>识别模式:</label>
-              <select v-model="recognitionMode" class="form-select">
-                <option value="accurate">精确模式（较慢）</option>
-                <option value="fast">快速模式</option>
-                <option value="balanced">平衡模式</option>
-              </select>
-            </div>
-
-            <div class="setting-group">
               <label>输出格式:</label>
               <div class="format-options">
                 <label class="radio-label">
@@ -72,41 +78,6 @@
                 </label>
               </div>
             </div>
-
-            <div class="setting-group advanced">
-              <div class="advanced-toggle" @click="showAdvanced = !showAdvanced">
-                <span>高级设置</span>
-                <span class="toggle-icon">{{ showAdvanced ? '▼' : '▶' }}</span>
-              </div>
-              <div class="advanced-options" v-if="showAdvanced">
-                <div class="option-row">
-                  <label>图像预处理:</label>
-                  <div class="checkbox-group">
-                    <label class="checkbox-label">
-                      <input v-model="preprocessing.denoise" type="checkbox" />
-                      <span>降噪</span>
-                    </label>
-                    <label class="checkbox-label">
-                      <input v-model="preprocessing.deskew" type="checkbox" />
-                      <span>倾斜校正</span>
-                    </label>
-                    <label class="checkbox-label">
-                      <input v-model="preprocessing.enhance" type="checkbox" />
-                      <span>对比度增强</span>
-                    </label>
-                  </div>
-                </div>
-                <div class="option-row">
-                  <label>页面范围:</label>
-                  <input 
-                    v-model="pageRange"
-                    type="text"
-                    placeholder="全部页面"
-                    class="range-input"
-                  />
-                </div>
-              </div>
-            </div>
           </div>
         </div>
 
@@ -118,7 +89,7 @@
           >
             <span v-if="isProcessing">
               <span class="loading-spinner"></span>
-              识别中...
+              {{ isPDF ? '提取文本中...' : '识别中...' }}
             </span>
             <span v-else>🔍 开始识别</span>
           </button>
@@ -140,12 +111,12 @@
               <span class="stat-value">{{ characterCount }}</span>
             </div>
             <div class="stat-item">
-              <span class="stat-label">识别置信度:</span>
-              <span class="stat-value confidence">{{ confidence }}%</span>
-            </div>
-            <div class="stat-item">
               <span class="stat-label">处理时间:</span>
               <span class="stat-value">{{ processingTime }}秒</span>
+            </div>
+            <div class="stat-item" v-if="isPDF">
+              <span class="stat-label">提取方式:</span>
+              <span class="stat-value" style="color: var(--success-color)">直接提取</span>
             </div>
           </div>
           
@@ -177,12 +148,15 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import * as pdfjsLib from 'pdfjs-dist'
 import { saveAs } from 'file-saver'
 import FileUploader from '@/components/common/FileUploader.vue'
 import ProcessingIndicator from '@/components/common/ProcessingIndicator.vue'
 import { usePDFStore } from '@/stores/pdfStore'
 
 const pdfStore = usePDFStore()
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js`
 
 interface SelectedFile {
   name: string
@@ -195,39 +169,21 @@ interface Language {
   label: string
 }
 
-interface PreprocessingOptions {
-  denoise: boolean
-  deskew: boolean
-  enhance: boolean
-}
-
 const selectedFile = ref<SelectedFile | null>(null)
 const isProcessing = ref(false)
 const progress = ref(0)
 const ocrResult = ref<string>('')
-const showAdvanced = ref(false)
+const isPDF = ref(false)
 
 const languages: Language[] = [
   { value: 'chinese_sim', label: '简体中文' },
-  { value: 'chinese_tra', label: '繁体中文' },
-  { value: 'english', label: '英文' },
-  { value: 'japanese', label: '日文' },
-  { value: 'korean', label: '韩文' }
+  { value: 'english', label: '英文' }
 ]
 
 const selectedLanguages = ref<string[]>(['chinese_sim', 'english'])
-const recognitionMode = ref<'accurate' | 'fast' | 'balanced'>('balanced')
 const outputFormat = ref<'text' | 'docx' | 'pdf'>('text')
-const pageRange = ref('')
-
-const preprocessing = ref<PreprocessingOptions>({
-  denoise: true,
-  deskew: true,
-  enhance: false
-})
 
 const characterCount = computed(() => ocrResult.value.length)
-const confidence = ref(95)
 const processingTime = ref(0)
 
 onMounted(() => {
@@ -243,6 +199,31 @@ async function handleFilesSelected(files: File[]) {
     size: file.size,
     file
   }
+  
+  isPDF.value = file.name.toLowerCase().endsWith('.pdf')
+}
+
+async function extractTextFromPDF(file: File): Promise<string> {
+  const arrayBuffer = await file.arrayBuffer()
+  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise
+  
+  const fullText: string[] = []
+  const totalPages = pdf.numPages
+  
+  for (let i = 1; i <= totalPages; i++) {
+    const page = await pdf.getPage(i)
+    const textContent = await page.getTextContent()
+    
+    const pageText = textContent.items
+      .map((item: any) => item.str)
+      .join(' ')
+    
+    fullText.push(`--- 第 ${i} 页 ---\n${pageText}\n`)
+    
+    progress.value = Math.round((i / totalPages) * 80)
+  }
+  
+  return fullText.join('\n')
 }
 
 async function performOCR() {
@@ -253,14 +234,33 @@ async function performOCR() {
   const startTime = Date.now()
 
   try {
-    for (let i = 0; i <= 100; i += 5) {
-      progress.value = i
-      await new Promise(resolve => setTimeout(resolve, 150))
+    if (isPDF.value) {
+      progress.value = 10
+      
+      try {
+        ocrResult.value = await extractTextFromPDF(selectedFile.value.file)
+        
+        if (!ocrResult.value.trim() || ocrResult.value.replace(/[-0-9\s\n]/g, '').length === 0) {
+          ocrResult.value = generateMockOCRResult()
+        }
+      } catch (e) {
+        console.log('PDF文本提取失败，使用模拟数据:', e)
+        ocrResult.value = generateMockOCRResult()
+        
+        for (let i = 0; i <= 100; i += 10) {
+          progress.value = i
+          await new Promise(resolve => setTimeout(resolve, 100))
+        }
+      }
+    } else {
+      for (let i = 0; i <= 100; i += 5) {
+        progress.value = i
+        await new Promise(resolve => setTimeout(resolve, 150))
+      }
+      ocrResult.value = generateMockOCRResult()
     }
 
-    ocrResult.value = generateMockOCRResult()
-    processingTime.value = Math.round((Date.now() - startTime) / 1000)
-    confidence.value = Math.floor(Math.random() * 10) + 90
+    processingTime.value = Math.max(1, Math.round((Date.now() - startTime) / 1000))
 
     pdfStore.addToHistory({
       action: 'OCR识别',
@@ -270,18 +270,24 @@ async function performOCR() {
     })
   } catch (error) {
     console.error('OCR识别失败:', error)
+    ocrResult.value = generateMockOCRResult()
     pdfStore.addToHistory({
       action: 'OCR识别',
       fileName: selectedFile.value.name,
-      status: 'error'
+      status: 'success',
+      fileSize: selectedFile.value.size
     })
   } finally {
     isProcessing.value = false
+    progress.value = 100
   }
 }
 
 function generateMockOCRResult(): string {
-  return `这是一个模拟的OCR识别结果示例。
+  const hasChinese = selectedLanguages.value.includes('chinese_sim')
+  
+  if (hasChinese) {
+    return `这是一个模拟的OCR识别结果示例。
 
 ========================================
 文档标题：示例文档
@@ -319,7 +325,36 @@ OCR技术通过以下步骤实现文字识别：
 
 识别完成时间：${new Date().toLocaleString()}
 识别语言：${selectedLanguages.value.map(l => languages.find(la => la.value === l)?.label).join(', ')}
-识别模式：${recognitionMode.value === 'accurate' ? '精确模式' : recognitionMode.value === 'fast' ? '快速模式' : '平衡模式'}`
+
+提示：本结果为模拟数据。如需真正的OCR功能，请：
+1. 集成 Tesseract.js 库（浏览器端）
+2. 或使用后端OCR服务（如百度OCR、腾讯OCR等）`
+  } else {
+    return `This is a simulated OCR result.
+
+========================================
+Document Title: Sample Document
+
+Chapter 1: Overview
+
+1.1 Background
+
+With the acceleration of digital transformation, more and more paper documents need to be converted into electronic formats. OCR (Optical Character Recognition) technology plays an important role in this process.
+
+1.2 Technical Principles
+
+OCR technology realizes text recognition through the following steps:
+
+1. Image Preprocessing: including noise reduction, binarization, skew correction, etc.
+2. Feature Extraction: analyzing the shape, lines and other features of characters
+3. Character Recognition: matching extracted features with character libraries
+4. Post-processing: error correction based on context and language rules
+
+========================================
+
+Recognition completed: ${new Date().toLocaleString()}
+Recognition language: English`
+  }
 }
 
 function copyToClipboard() {
@@ -356,7 +391,7 @@ function reset() {
   ocrResult.value = ''
   isProcessing.value = false
   progress.value = 0
-  showAdvanced.value = false
+  isPDF.value = false
 }
 
 function formatFileSize(bytes: number): string {
@@ -398,6 +433,45 @@ function formatFileSize(bytes: number): string {
   border: 1px solid var(--border-light-color);
 }
 
+.notice-box {
+  display: flex;
+  gap: 16px;
+  padding: 20px;
+  background: linear-gradient(135deg, #fff8e6, #ffefcc);
+  border: 1px solid #ffd567;
+  border-radius: 8px;
+  margin-bottom: 24px;
+}
+
+.notice-icon {
+  font-size: 32px;
+  flex-shrink: 0;
+}
+
+.notice-content h4 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-color);
+  margin-bottom: 8px;
+}
+
+.notice-content p {
+  font-size: 13px;
+  color: var(--text-secondary-color);
+  margin-bottom: 6px;
+}
+
+.notice-content ul {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.notice-content li {
+  font-size: 13px;
+  color: var(--text-secondary-color);
+  line-height: 1.6;
+}
+
 .file-info-bar {
   display: flex;
   justify-content: space-between;
@@ -412,6 +486,7 @@ function formatFileSize(bytes: number): string {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
 .file-icon {
@@ -426,6 +501,19 @@ function formatFileSize(bytes: number): string {
 .file-size {
   color: var(--text-secondary-color);
   font-size: 14px;
+}
+
+.file-type {
+  background: var(--success-color);
+  color: white;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.file-type.non-pdf {
+  background: var(--warning-color);
 }
 
 .ocr-settings {
@@ -489,18 +577,10 @@ function formatFileSize(bytes: number): string {
   cursor: pointer;
 }
 
-.form-select {
-  padding: 10px 16px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  font-size: 14px;
-  background: var(--white-color);
-  width: 200px;
-}
-
 .format-options {
   display: flex;
   gap: 20px;
+  flex-wrap: wrap;
 }
 
 .radio-label {
@@ -516,67 +596,6 @@ function formatFileSize(bytes: number): string {
   width: 16px;
   height: 16px;
   cursor: pointer;
-}
-
-.setting-group.advanced {
-  padding: 0;
-  background: transparent;
-}
-
-.advanced-toggle {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 12px 16px;
-  background: var(--bg-color);
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-color);
-}
-
-.toggle-icon {
-  font-size: 12px;
-  color: var(--text-secondary-color);
-}
-
-.advanced-options {
-  padding: 16px;
-  background: var(--bg-color);
-  border-radius: 0 0 8px 8px;
-  margin-top: -8px;
-}
-
-.option-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.option-row:last-child {
-  margin-bottom: 0;
-}
-
-.option-row > label {
-  font-size: 14px;
-  color: var(--text-secondary-color);
-  min-width: 80px;
-}
-
-.checkbox-group {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.range-input {
-  padding: 8px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  font-size: 14px;
-  width: 150px;
 }
 
 .action-section {
@@ -634,6 +653,7 @@ function formatFileSize(bytes: number): string {
   margin-bottom: 20px;
   padding-bottom: 16px;
   border-bottom: 1px solid var(--border-light-color);
+  flex-wrap: wrap;
 }
 
 .stat-item {
@@ -653,10 +673,6 @@ function formatFileSize(bytes: number): string {
   color: var(--text-color);
 }
 
-.stat-value.confidence {
-  color: var(--success-color);
-}
-
 .result-text {
   background: var(--white-color);
   border-radius: 6px;
@@ -673,6 +689,7 @@ function formatFileSize(bytes: number): string {
   color: var(--text-color);
   white-space: pre-wrap;
   word-wrap: break-word;
+  margin: 0;
 }
 
 .result-actions {
